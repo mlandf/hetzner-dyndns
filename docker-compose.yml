@@ -1,12 +1,21 @@
 services:
   hetzner-ddns:
-    build:
-      context: .
-      dockerfile: dockerfile
+    image: ghcr.io/mlandf/hetzner-dyndns:latest
     container_name: hetzner-ddns
     env_file:
       - .env
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - ddns_state:/state
     ports:

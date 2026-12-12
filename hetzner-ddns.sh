@@ -54,7 +54,7 @@ EOF
 write_health "starting" "run_started" "" ""
 
 get_ip_v4() {
-  ip="$(curl -fsS "$IPV4_CHECK_URL" | tr -d '\r\n' | awk '{print $1}')"
+  ip="$(curl -fsS --max-time 30 "$IPV4_CHECK_URL" | tr -d '\r\n' | awk '{print $1}')"
   echo "$ip" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || { write_health "error" "bad_ipv4" "$ip" ""; echo "bad IPv4: $ip" >&2; exit 2; }
   echo "$ip"
 }
@@ -92,7 +92,7 @@ if [ -f "$cache_file" ]; then
 fi
 
 # 1) Zone-ID
-ZONE_ID="$(curl -fsS -H "$auth" "$API/zones?name=$ZONE" | jq -r '.zones[0].id // empty' || true)"
+ZONE_ID="$(curl -fsS --max-time 30 -H "$auth" "$API/zones?name=$ZONE" | jq -r '.zones[0].id // empty' || true)"
 if [ -z "$ZONE_ID" ]; then
   write_health "error" "zone_not_found_or_auth" "$IP" ""
   echo "zone not found (or auth issue): $ZONE" >&2
@@ -100,7 +100,7 @@ if [ -z "$ZONE_ID" ]; then
 fi
 
 # 2) RRset finden (Name+Type)
-RRSETS="$(curl -fsS -H "$auth" "$API/zones/$ZONE_ID/rrsets" || true)"
+RRSETS="$(curl -fsS --max-time 30 -H "$auth" "$API/zones/$ZONE_ID/rrsets" || true)"
 RRSET_ID="$(echo "$RRSETS" | jq -r --arg n "$RECORD_NAME" --arg t "$TYPE" '.rrsets[] | select(.name==$n and .type==$t) | .id' | head -n1 || true)"
 CURR="$(echo "$RRSETS" | jq -r --arg n "$RECORD_NAME" --arg t "$TYPE" '.rrsets[] | select(.name==$n and .type==$t) | .records[0].value // empty' | head -n1 || true)"
 
@@ -122,9 +122,13 @@ fi
 payload="$(jq -nc --arg value "$IP" --argjson ttl "$TTL" '{records:[{value:$value}], ttl:$ttl}')"
 
 # Hetzner DNS: set_records Action
-curl -fsS -X POST -H "$auth" -H "$ct" \
+if ! curl -fsS --max-time 30 -X POST -H "$auth" -H "$ct" \
   --data "$payload" \
-  "$API/zones/$ZONE_ID/rrsets/$RRSET_ID/actions/set_records" >/dev/null
+  "$API/zones/$ZONE_ID/rrsets/$RRSET_ID/actions/set_records" >/dev/null; then
+  write_health "error" "update_failed" "$IP" "${CURR:-}"
+  echo "update failed: $TYPE $RECORD_NAME.$ZONE" >&2
+  exit 5
+fi
 
 echo "$IP" > "$cache_file"
 write_health "ok" "updated" "$IP" "${CURR:-}"
